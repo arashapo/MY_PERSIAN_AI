@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
@@ -22,23 +23,31 @@ class OllamaService:
         self.base_url = (base_url or DEFAULT_OLLAMA_URL).rstrip("/")
         self.model = (model or DEFAULT_OLLAMA_MODEL).strip()
         self.timeout = max(5, min(int(timeout), 300))
+        # Ollama is local: bypass system proxies for every localhost request.
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def check_connection(self) -> tuple[bool, str]:
-        try:
-            request = urllib.request.Request(self.base_url + "/api/tags")
-            with urllib.request.urlopen(request, timeout=4) as response:
-                if response.status != 200:
-                    return False, f"پاسخ نامعتبر از Ollama: HTTP {response.status}"
-                data = json.loads(response.read(1_000_000).decode("utf-8"))
-            models = data.get("models", [])
-            names = {str(item.get("name", "")) for item in models if isinstance(item, dict)}
-            if self.model not in names and not any(
-                name.split(":")[0] == self.model.split(":")[0] for name in names
-            ):
-                return False, f"Ollama روشن است، اما مدل «{self.model}» نصب نیست."
-            return True, f"Ollama متصل است · {self.model}"
-        except Exception as exc:
-            return False, f"Ollama قطع است: {exc}"
+        last_error = None
+        # Ollama may briefly close a socket while its runner/server is starting.
+        for attempt in range(3):
+            try:
+                request = urllib.request.Request(self.base_url + "/api/tags")
+                with self._opener.open(request, timeout=8) as response:
+                    if response.status != 200:
+                        return False, f"پاسخ نامعتبر از Ollama: HTTP {response.status}"
+                    data = json.loads(response.read(1_000_000).decode("utf-8"))
+                models = data.get("models", [])
+                names = {str(item.get("name", "")) for item in models if isinstance(item, dict)}
+                if self.model not in names and not any(
+                    name.split(":")[0] == self.model.split(":")[0] for name in names
+                ):
+                    return False, f"Ollama روشن است، اما مدل «{self.model}» نصب نیست."
+                return True, f"Ollama متصل است · {self.model}"
+            except Exception as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(0.7)
+        return False, f"Ollama پس از ۳ تلاش پاسخ نداد: {last_error}"
 
     def chat(self, text: str) -> str:
         payload = json.dumps({
@@ -66,7 +75,7 @@ class OllamaService:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._opener.open(request, timeout=self.timeout) as response:
                 data = json.loads(response.read(4_000_000).decode("utf-8"))
             answer = data.get("message", {}).get("content", "")
             if not isinstance(answer, str) or not answer.strip():
