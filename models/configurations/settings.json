@@ -1,0 +1,9 @@
+{
+  "internet_enabled": true,
+  "long_term_memory_enabled": true,
+  "save_conversations": false,
+  "batch_size": 8,
+  "learning_rate": 0.003,
+  "min_free_ram_mb": 700,
+  "project_folder": "D:/main po/hoshe masniy/MY_PERSIAN_AI/MY_PERSIAN_AI"
+}

@@ -1,0 +1,28 @@
+def add(a, b):
+    return a + b
+
+
+def greet(name):
+    return "سلام " + name
+
+
+class Counter:
+    def __init__(self):
+        self.value = 0
+
+    def increment(self):
+        self.value += 1
+        return self.value
+
+
+def read_lines(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read().splitlines()
+
+
+for i in range(3):
+    print(i)
+
+numbers = [1, 2, 3, 4]
+total = sum(numbers)
+squares = [n * n for n in numbers]
