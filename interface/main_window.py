@@ -400,6 +400,14 @@ class MainWindow(QMainWindow):
         )
         self.refresh_status()
 
+    def open_plugins(self):
+        """Open the plugin manager dialog."""
+        manager = getattr(self.s, "plugins", None)
+        if manager is None:
+            QMessageBox.warning(self, "مدیریت افزونه‌ها", "مدیر افزونه‌ها در سیستم بارگذاری نشده است.")
+            return
+        PluginsDialog(manager, self).exec()
+
     def open_agent(self):
         if not self.project_root or not self.project_root.exists():
             QMessageBox.information(self, "برنامه‌نویس هوشمند", "ابتدا پوشه پروژه را انتخاب کنید.")
