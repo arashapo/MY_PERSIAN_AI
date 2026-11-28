@@ -18,10 +18,10 @@ class SettingsDialog(QDialog):
         self.mem.setChecked(settings.get("long_term_memory_enabled", False))
         self.conv.setChecked(settings.get("save_conversations", False))
         self.ollama_url = QLineEdit(settings.get("ollama_url", "http://127.0.0.1:11434"))
-        self.ollama_model = QLineEdit(settings.get("ollama_model", "qwen3:4b"))
+        self.ollama_model = QLineEdit(settings.get("ollama_model", "qwen2.5-coder:3b"))
         lay.addWidget(QLabel("آدرس Ollama محلی:"))
         lay.addWidget(self.ollama_url)
-        lay.addWidget(QLabel("نام مدل محلی (مثلاً qwen3:4b):"))
+        lay.addWidget(QLabel("نام مدل محلی (مثلاً qwen2.5-coder:3b):"))
         lay.addWidget(self.ollama_model)
         for w in (self.net, self.mem, self.conv):
             lay.addWidget(w)
