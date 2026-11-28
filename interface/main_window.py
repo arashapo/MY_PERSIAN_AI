@@ -141,7 +141,9 @@ class MainWindow(QMainWindow):
     def refresh_status(self):
         s = self.s
         trained = s.lm.trained_steps
-        self.lbl_model.setText(f"مدل: {'آموزش‌دیده' if trained >= 100 else 'آموزش ناکافی'} ({trained} گام)")
+        self.lbl_model.setText(
+            f"مدل: {'حداقل گام آموزشی طی شده' if trained >= 100 else 'آموزش اولیه ناکافی'} ({trained} گام)"
+        )
         self.lbl_params.setText(f"تعداد پارامترها: {s.lm.num_params:,}")
         free, mine = config.free_ram_mb(), config.process_ram_mb()
         self.lbl_ram.setText(f"RAM برنامه: {mine:.0f} MB | آزاد سیستم: {free:.0f} MB" if mine and free else "RAM: نامشخص")
@@ -230,6 +232,9 @@ class MainWindow(QMainWindow):
         self.refresh_status()
 
     def learn_memory(self):
+        if self.worker and self.worker.isRunning():
+            QMessageBox.warning(self, "یادگیری از حافظه", "ابتدا آموزش فعلی را متوقف یا تمام کنید.")
+            return
         samples = self.s.memory.training_samples()
         if not samples:
             QMessageBox.information(self, "یادگیری از حافظه",
@@ -239,7 +244,14 @@ class MainWindow(QMainWindow):
                                 f"مدل با {len(samples)} نمونهٔ تأییدشده آموزش مجدد می‌بیند. "
                                 "از وزن‌های قبلی نسخهٔ پشتیبان گرفته می‌شود و در صورت افت کیفیت برگردانده می‌شوند. ادامه؟") != QMessageBox.Yes:
             return
-        rep = learn_from_memory(self.s.lm, self.s.dataset, samples, self.s.ckpt, self.s.settings, logger=self.s.log)
+        self.btn_train.setEnabled(False)
+        try:
+            rep = learn_from_memory(
+                self.s.lm, self.s.dataset, samples, self.s.ckpt, self.s.settings,
+                logger=self.s.log, optimizer=self.s.opt
+            )
+        finally:
+            self.btn_train.setEnabled(True)
         QMessageBox.information(self, "نتیجه", f"{rep['reason']}\nقبل: {rep.get('before')}\nبعد: {rep.get('after')}")
         self.refresh_status()
 

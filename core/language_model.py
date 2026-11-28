@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from core.neural_network import cross_entropy
-from core.tokenizer import BOS, EOS, PersianTokenizer
+from core.tokenizer import BOS, EOS, PAD, UNK, PersianTokenizer
 from core.transformer import Transformer
 
 
@@ -29,6 +29,13 @@ class LanguageModel:
 
     def generate(self, prompt: str, max_new_tokens=60, temperature=0.8, top_k=20,
                  stop: tuple = (), rng=None) -> str:
+        if not isinstance(max_new_tokens, int) or max_new_tokens < 0:
+            raise ValueError("max_new_tokens must be a non-negative integer")
+        if temperature < 0:
+            raise ValueError("temperature cannot be negative")
+        if top_k is not None and top_k < 0:
+            raise ValueError("top_k cannot be negative")
+
         rng = rng or np.random.default_rng()
         ids = self.tok.encode(prompt) or [BOS]
         out: list[int] = []
@@ -36,16 +43,22 @@ class LanguageModel:
         for _ in range(max_new_tokens):
             ctx = np.array([(ids + out)[-block:]], dtype=np.int64)
             logits = self.net.forward(ctx)[0, -1].astype(np.float64)
-            logits[:4] = -1e9  # never emit special tokens except EOS handling below
-            if temperature <= 0:
+            # PAD, UNK and BOS are never generated; EOS must remain available.
+            logits[:EOS] = -np.inf
+            if not np.isfinite(logits[EOS:]).any():
+                break
+            if temperature == 0:
                 nxt = int(np.argmax(logits))
             else:
                 logits = logits / temperature
                 if top_k and top_k < len(logits):
-                    cut = np.sort(logits)[-top_k]
-                    logits = np.where(logits < cut, -1e9, logits)
-                p = np.exp(logits - logits.max())
-                p /= p.sum()
+                    cut = np.partition(logits, -top_k)[-top_k]
+                    logits = np.where(logits < cut, -np.inf, logits)
+                finite = np.isfinite(logits)
+                p = np.zeros_like(logits)
+                shifted = logits[finite] - np.max(logits[finite])
+                probs = np.exp(shifted)
+                p[finite] = probs / probs.sum()
                 nxt = int(rng.choice(len(p), p=p))
             if nxt == EOS:
                 break
