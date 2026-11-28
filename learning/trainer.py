@@ -65,28 +65,66 @@ class Trainer:
         return {"reason": reason, "step": self.lm.trained_steps, "loss": last}
 
 
-def learn_from_memory(lm, base_dataset, samples, ckpt, settings, steps=60, logger=None) -> dict:
-    """Fine-tune on user-approved samples. Evaluates before/after and rolls back
-    if general quality degrades or the new samples were not learned."""
+def learn_from_memory(lm, base_dataset, samples, ckpt, settings, steps=60,
+                      logger=None, optimizer=None) -> dict:
+    """Fine-tune on user-approved samples using the main optimizer when supplied.
+
+    Model and optimizer state are both restored if evaluation rejects the update
+    or an exception occurs, so later training can safely resume.
+    """
     if not samples:
         return {"accepted": False, "reason": "no approved samples"}
-    snapshot = [p.data.copy() for p in lm.net.parameters()]
+
+    params = lm.net.parameters()
+    snapshot = [p.data.copy() for p in params]
     steps_before = lm.trained_steps
+    opt = optimizer or AdamW(params, lr=5e-4)
+    opt_snapshot = {
+        "m": [v.copy() for v in opt.m],
+        "v": [v.copy() for v in opt.v],
+        "t": opt.t,
+    }
     ckpt.backup_latest()
-    block = lm.cfg["block_size"]
-    extra = TextDataset(lm.tok, block).set_text("\n".join(samples))
-    before = {"base": evaluate(lm.net, base_dataset, "train")["loss"], "new": evaluate(lm.net, extra, "train")["loss"]}
-    mixed = TextDataset(lm.tok, block).set_text(base_dataset.text + "\n" + "\n".join(samples * 3))
-    st = dict(settings, learning_rate=5e-4)
-    opt = AdamW(lm.net.parameters(), lr=5e-4)
-    Trainer(lm, mixed, ckpt, opt, st, logger).run(steps, save_every=10 ** 9, backup=False, save_final=False)
-    after = {"base": evaluate(lm.net, base_dataset, "train")["loss"], "new": evaluate(lm.net, extra, "train")["loss"]}
-    ok = after["new"] < before["new"] and after["base"] <= before["base"] * 1.10
-    if ok:
-        ckpt.save(lm.net, opt, lm.trained_steps)
-    else:
-        for p, s in zip(lm.net.parameters(), snapshot):
-            p.data[...] = s
+
+    def rollback():
+        for p, saved in zip(params, snapshot):
+            p.data[...] = saved
         lm.trained_steps = steps_before
-    return {"accepted": ok, "before": before, "after": after,
-            "reason": "accepted" if ok else "rolled back to previous weights"}
+        for dst, saved in zip(opt.m, opt_snapshot["m"]):
+            dst[...] = saved
+        for dst, saved in zip(opt.v, opt_snapshot["v"]):
+            dst[...] = saved
+        opt.t = opt_snapshot["t"]
+
+    try:
+        block = lm.cfg["block_size"]
+        extra = TextDataset(lm.tok, block).set_text("\n".join(samples))
+        before = {
+            "base": evaluate(lm.net, base_dataset, "train")["loss"],
+            "new": evaluate(lm.net, extra, "train")["loss"],
+        }
+        mixed = TextDataset(lm.tok, block).set_text(
+            base_dataset.text + "\n" + "\n".join(samples * 3)
+        )
+        st = dict(settings, learning_rate=5e-4)
+        opt.lr = 5e-4
+        Trainer(lm, mixed, ckpt, opt, st, logger).run(
+            steps, save_every=10 ** 9, backup=False, save_final=False
+        )
+        after = {
+            "base": evaluate(lm.net, base_dataset, "train")["loss"],
+            "new": evaluate(lm.net, extra, "train")["loss"],
+        }
+        ok = (math.isfinite(after["base"]) and math.isfinite(after["new"])
+              and after["new"] < before["new"]
+              and after["base"] <= before["base"] * 1.10)
+        if not ok:
+            rollback()
+            reason = "rolled back to previous weights and optimizer state"
+        else:
+            ckpt.save(lm.net, opt, lm.trained_steps)
+            reason = "accepted"
+        return {"accepted": ok, "before": before, "after": after, "reason": reason}
+    except Exception:
+        rollback()
+        raise
