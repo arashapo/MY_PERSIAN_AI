@@ -1,6 +1,4 @@
-"""Chat engine + system bootstrap. Order of answering:
-1) memory commands, 2) answer from long-term memory if a strong match exists,
-3) generation by the from-scratch language model (honest warning if barely trained)."""
+"""Chat engine + system bootstrap with Ollama-first responses and local fallback."""
 from __future__ import annotations
 
 import json
@@ -9,6 +7,7 @@ from dataclasses import dataclass, field
 import config
 from core.language_model import LanguageModel
 from core.reasoning import analyze
+from core.ollama_service import OllamaService, OllamaError
 from coding.python_assistant import generate_python
 from core.tokenizer import PersianTokenizer
 from learning.checkpoint import CheckpointManager
@@ -17,7 +16,7 @@ from learning.optimizer import AdamW
 from memory.conversation_store import ConversationStore
 from memory.memory_manager import MemoryManager
 
-MIN_TRAINED_STEPS = 100  # below this the model output is noise
+MIN_TRAINED_STEPS = 100
 
 
 @dataclass
@@ -70,6 +69,20 @@ def build_system() -> System:
 class ChatEngine:
     def __init__(self, system: System):
         self.s = system
+        self.ollama = OllamaService(
+            system.settings.get("ollama_url", config.DEFAULT_SETTINGS["ollama_url"]),
+            system.settings.get("ollama_model", config.DEFAULT_SETTINGS["ollama_model"]),
+        )
+
+    def refresh_ollama(self) -> None:
+        self.ollama = OllamaService(
+            self.s.settings.get("ollama_url", config.DEFAULT_SETTINGS["ollama_url"]),
+            self.s.settings.get("ollama_model", config.DEFAULT_SETTINGS["ollama_model"]),
+        )
+
+    def check_ollama(self) -> tuple[bool, str]:
+        self.refresh_ollama()
+        return self.ollama.check_connection()
 
     def reply(self, text: str) -> dict:
         s = self.s
@@ -87,16 +100,52 @@ class ChatEngine:
                 ok, info = s.memory.add_long(fact)
                 msg = f"در حافظه ذخیره شد (شمارهٔ {info})." if ok else str(info)
                 return {"text": msg, "source": "memory-command"}
+
+        # Ollama is the primary answer engine. All calls remain on localhost.
+        self.refresh_ollama()
+        try:
+            answer = self.ollama.chat(text)
+            return {"text": answer, "source": "ollama"}
+        except OllamaError as exc:
+            if s.log:
+                s.log.warning("Ollama unavailable; using local fallback: %s", exc)
+            fallback = self._offline_reply(text)
+            fallback["fallback_reason"] = str(exc)
+            return fallback
+
+    def _offline_reply(self, text: str) -> dict:
+        s = self.s
+        # Deterministic beginner Python templates remain available offline.
         python_answer = generate_python(text)
         if python_answer is not None:
+            python_answer["source"] = "offline-python-template"
             return python_answer
+
         analysis = analyze(text, s.memory)
-        best = max((m for p in analysis["parts"] for m in p["matches"]), key=lambda m: m[2], default=None)
+        best = max(
+            (m for part in analysis["parts"] for m in part["matches"]),
+            key=lambda match: match[2],
+            default=None,
+        )
         if best and best[2] >= 0.45:
-            return {"text": f"طبق حافظه: {best[1]}", "source": "memory", "analysis": analysis}
-        if s.lm.trained_steps < MIN_TRAINED_STEPS:
-            return {"text": "مدل زبانی هنوز آموزش کافی ندارد (کمتر از %d گام). از دکمهٔ «شروع آموزش» "
-                            "استفاده کنید؛ تا آن زمان فقط پاسخ‌های مبتنی بر حافظه کار می‌کنند." % MIN_TRAINED_STEPS,
-                    "source": "system", "analysis": analysis}
-        gen = s.lm.generate(f"کاربر: {text}\nمدل:", max_new_tokens=60, stop=("\nکاربر:", "\n\n"))
-        return {"text": gen.strip() or "…", "source": "model", "analysis": analysis}
+            return {"text": f"طبق حافظه: {best[1]}",
+                    "source": "offline-memory", "analysis": analysis}
+
+        if s.lm.trained_steps >= MIN_TRAINED_STEPS:
+            generated = s.lm.generate(
+                f"کاربر: {text}\nمدل:", max_new_tokens=60,
+                stop=("\nکاربر:", "\n\n"),
+            )
+            if generated.strip():
+                return {"text": generated.strip(), "source": "offline-model",
+                        "analysis": analysis}
+
+        return {
+            "text": (
+                "اتصال Ollama برقرار نیست و مدل داخلی هنوز آموزش کافی برای پاسخ‌گویی "
+                "قابل‌اعتماد ندارد. حافظه و ابزارهای داخلی همچنان در دسترس‌اند؛ "
+                "برای پاسخ کامل‌تر، Ollama را دوباره متصل کنید."
+            ),
+            "source": "offline-limited",
+            "analysis": analysis,
+        }
