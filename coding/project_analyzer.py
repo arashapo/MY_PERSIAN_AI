@@ -1,4 +1,4 @@
-"""Project-level analysis: file counts, Python structure and issue totals."""
+"""Project-level analysis: bounded file traversal and Python diagnostics."""
 from __future__ import annotations
 
 import ast
@@ -8,45 +8,53 @@ from pathlib import Path
 from coding.code_reader import MAX_BYTES
 from coding.error_detector import analyze_source
 
-SKIP_DIRS = {".git", "__pycache__", "venv", ".venv", "node_modules", ".idea", "dist", "build"}
+SKIP_DIRS = {".git", "__pycache__", "venv", ".venv", "node_modules", ".idea", "dist", "build",
+             ".tox", ".mypy_cache", ".pytest_cache"}
 
 
 def iter_files(root: Path, limit: int = 3000):
-    n = 0
-    for p in Path(root).rglob("*"):
-        if any(part in SKIP_DIRS for part in p.parts):
-            continue
-        if p.is_file():
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    count = 0
+    for current, dirs, files in __import__("os").walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS
+                         and not (Path(current) / d).is_symlink())
+        for name in sorted(files):
+            p = Path(current) / name
+            if p.is_symlink() or not p.is_file():
+                continue
             yield p
-            n += 1
-            if n >= limit:
+            count += 1
+            if count >= limit:
                 return
 
 
 def analyze_project(root: Path) -> dict:
-    root = Path(root)
+    root = Path(root).resolve(strict=True)
     ext = Counter()
     py = {"files": 0, "lines": 0, "functions": 0, "classes": 0, "issues": 0, "errors": 0}
     problems = []
     for p in iter_files(root):
-        ext[p.suffix.lower() or "(none)"] += 1
-        if p.suffix.lower() != ".py" or p.stat().st_size > MAX_BYTES:
-            continue
         try:
+            size = p.stat().st_size
+            ext[p.suffix.lower() or "(none)"] += 1
+            if p.suffix.lower() != ".py" or size > MAX_BYTES:
+                continue
             src = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         py["files"] += 1
-        py["lines"] += src.count("\n") + 1
+        py["lines"] += len(src.splitlines())
         try:
-            tree = ast.parse(src)
+            tree = ast.parse(src, filename=str(p))
             py["functions"] += sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in ast.walk(tree))
             py["classes"] += sum(isinstance(n, ast.ClassDef) for n in ast.walk(tree))
         except SyntaxError:
             pass
-        for i in analyze_source(src, str(p)):
+        for issue in analyze_source(src, str(p)):
             py["issues"] += 1
-            py["errors"] += i.severity == "error"
-            if i.severity != "info" and len(problems) < 200:
-                problems.append((str(p.relative_to(root)), i))
+            py["errors"] += issue.severity == "error"
+            if issue.severity != "info" and len(problems) < 200:
+                problems.append((str(p.relative_to(root)), issue))
     return {"extensions": dict(ext), "python": py, "problems": problems}
