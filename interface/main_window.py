@@ -480,6 +480,10 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.stop_event.set()
             self.worker.wait(5000)
+        if self.chat_worker and self.chat_worker.isRunning():
+            self.chat_worker.wait(1000)
+        if self.ollama_worker and self.ollama_worker.isRunning():
+            self.ollama_worker.wait(1000)
         super().closeEvent(event)
 
 
