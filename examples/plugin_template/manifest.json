@@ -1,0 +1,6 @@
+{
+  "name": "نمونه افزونه",
+  "version": "1.0.0",
+  "description": "نمونه‌ای برای ساخت افزونه‌های MY PERSIAN AI",
+  "entrypoint": "main.py"
+}
