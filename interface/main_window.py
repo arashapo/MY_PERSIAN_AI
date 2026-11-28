@@ -19,6 +19,7 @@ from coding.project_analyzer import analyze_project
 from interface.chat_widget import ChatWidget
 from interface.agent_dialog import PythonAgentDialog
 from interface.settings import MemoryDialog, SettingsDialog
+from interface.plugins_dialog import PluginsDialog
 from interface.styles import DARK_QSS
 from learning.trainer import Trainer, learn_from_memory
 
@@ -145,6 +146,7 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.btn_stop)
 
         for title, callback in (
+            ("افزونه‌ها", self.open_plugins),
             ("برنامه‌نویس هوشمند", self.open_agent),
             ("حافظه", self.open_memory),
             ("تنظیمات", self.open_settings),
