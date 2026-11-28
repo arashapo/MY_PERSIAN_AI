@@ -292,9 +292,16 @@ class MainWindow(QMainWindow):
             "color:#78c99a;padding:0 9px;" if self._ollama_connected else "color:#e0a05a;padding:0 9px;")
         self.chat.mode_label.setText(
             "●  پاسخ‌گویی با Ollama" if self._ollama_connected else "●  هوش داخلی / پشتیبان")
-        self.statusBar().showMessage(
-            "پاسخ از Ollama دریافت شد." if result.get("source") == "ollama"
-            else "پاسخ از حالت پشتیبان داخلی دریافت شد.", 5000)
+        fallback_reason = result.get("fallback_reason")
+        if result.get("source") == "ollama":
+            self.statusBar().showMessage("پاسخ از Ollama دریافت شد.", 8000)
+        elif fallback_reason:
+            # Do not hide the real Ollama error behind a generic fallback notice.
+            self.statusBar().showMessage(
+                f"خطای Ollama؛ پاسخ از حالت پشتیبان: {fallback_reason}", 20000
+            )
+        else:
+            self.statusBar().showMessage("پاسخ از حالت پشتیبان داخلی دریافت شد.", 8000)
 
     def check_ollama_connection(self):
         if self.ollama_worker and self.ollama_worker.isRunning():
@@ -314,7 +321,11 @@ class MainWindow(QMainWindow):
             "color:#78c99a;padding:0 9px;" if connected else "color:#e0a05a;padding:0 9px;")
         self.chat.mode_label.setText(
             "●  پاسخ‌گویی با Ollama" if connected else "●  هوش داخلی / پشتیبان")
-        self.statusBar().showMessage(message, 7000)
+        if connected:
+            self.statusBar().showMessage(message, 10000)
+        else:
+            # A status-bar-only error is easy to miss; show the connection failure clearly.
+            QMessageBox.warning(self, "اتصال به Ollama برقرار نشد", message)
 
     def refresh_history(self):
         self.history.clear()
