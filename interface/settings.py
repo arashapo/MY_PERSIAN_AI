@@ -44,7 +44,7 @@ class SettingsDialog(QDialog):
         self.s["long_term_memory_enabled"] = self.mem.isChecked()
         self.s["save_conversations"] = self.conv.isChecked()
         self.s["ollama_url"] = self.ollama_url.text().strip() or "http://127.0.0.1:11434"
-        self.s["ollama_model"] = self.ollama_model.text().strip() or "qwen3:4b"
+        self.s["ollama_model"] = self.ollama_model.text().strip() or "qwen2.5-coder:3b"
         self.accept()
 
 
