@@ -27,7 +27,13 @@ class Trainer:
 
     def run(self, max_steps, stop_event=None, on_step=None, save_every=50,
             backup=True, save_final=True) -> dict:
+        if not isinstance(max_steps, int) or max_steps < 0:
+            raise ValueError("max_steps must be a non-negative integer")
+        if not isinstance(save_every, int) or save_every < 1:
+            raise ValueError("save_every must be a positive integer")
         B = int(self.settings.get("batch_size", 8))
+        if B < 1:
+            raise ValueError("batch_size must be positive")
         min_free = self.settings.get("min_free_ram_mb", 700)
         if backup:
             self.ckpt.backup_latest()
@@ -48,10 +54,15 @@ class Trainer:
             self.lm.net.zero_grad()
             loss = self.lm.loss_and_backward(x, y)
             if not math.isfinite(loss):
-                reason = "loss became NaN - not saved"
+                reason = "loss became non-finite - not saved"
                 save_final = False
                 break
-            self.opt.step(lr)
+            try:
+                self.opt.step(lr)
+            except FloatingPointError:
+                reason = "gradient became non-finite - not saved"
+                save_final = False
+                break
             self.lm.trained_steps = step + 1
             last = loss
             if on_step:
@@ -83,6 +94,7 @@ def learn_from_memory(lm, base_dataset, samples, ckpt, settings, steps=60,
         "m": [v.copy() for v in opt.m],
         "v": [v.copy() for v in opt.v],
         "t": opt.t,
+        "lr": opt.lr,
     }
     ckpt.backup_latest()
 
@@ -95,8 +107,13 @@ def learn_from_memory(lm, base_dataset, samples, ckpt, settings, steps=60,
         for dst, saved in zip(opt.v, opt_snapshot["v"]):
             dst[...] = saved
         opt.t = opt_snapshot["t"]
+        opt.lr = opt_snapshot["lr"]
 
     try:
+        if not base_dataset.text.strip():
+            raise ValueError("base training dataset is empty")
+        if not isinstance(steps, int) or steps < 1:
+            raise ValueError("memory-learning steps must be a positive integer")
         block = lm.cfg["block_size"]
         extra = TextDataset(lm.tok, block).set_text("\n".join(samples))
         before = {
@@ -124,6 +141,7 @@ def learn_from_memory(lm, base_dataset, samples, ckpt, settings, steps=60,
         else:
             ckpt.save(lm.net, opt, lm.trained_steps)
             reason = "accepted"
+        opt.lr = opt_snapshot["lr"]
         return {"accepted": ok, "before": before, "after": after, "reason": reason}
     except Exception:
         rollback()
