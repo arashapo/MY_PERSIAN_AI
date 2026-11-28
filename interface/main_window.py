@@ -281,6 +281,15 @@ class MainWindow(QMainWindow):
         self.chat.input.setEnabled(True)
         if self.s.convs.save(self.cid, self.messages):
             self.refresh_history()
+        if result.get("source") == "ollama":
+            self._ollama_connected = True
+        elif result.get("fallback_reason"):
+            self._ollama_connected = False
+        self.status_model.setText("●  Ollama متصل" if self._ollama_connected else "●  Ollama قطع · حالت پشتیبان")
+        self.status_model.setStyleSheet(
+            "color:#78c99a;padding:0 9px;" if self._ollama_connected else "color:#e0a05a;padding:0 9px;")
+        self.chat.mode_label.setText(
+            "●  پاسخ‌گویی با Ollama" if self._ollama_connected else "●  هوش داخلی / پشتیبان")
         self.statusBar().showMessage(
             "پاسخ از Ollama دریافت شد." if result.get("source") == "ollama"
             else "پاسخ از حالت پشتیبان داخلی دریافت شد.", 5000)
