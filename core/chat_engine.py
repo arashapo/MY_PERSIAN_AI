@@ -8,6 +8,7 @@ import config
 from core.language_model import LanguageModel
 from core.reasoning import analyze
 from core.ollama_service import OllamaService, OllamaError
+from core.plugin_manager import PluginManager, PluginError
 from coding.python_assistant import generate_python
 from core.tokenizer import PersianTokenizer
 from learning.checkpoint import CheckpointManager
@@ -31,6 +32,7 @@ class System:
     convs: ConversationStore
     engine: "ChatEngine" = field(default=None)
     log: object = None
+    plugins: PluginManager = None
 
 
 def build_system() -> System:
@@ -61,7 +63,9 @@ def build_system() -> System:
     ds = TextDataset(tok, cfg["block_size"]).set_text(train_text)
     mem = MemoryManager(config.DB_FILE, lambda: settings)
     convs = ConversationStore(config.PATHS["conversations"], lambda: settings)
-    s = System(settings, tok, lm, opt, ckpt, ds, mem, convs, log=log)
+    plugins = PluginManager(config.ROOT)
+    plugins.load_enabled()
+    s = System(settings, tok, lm, opt, ckpt, ds, mem, convs, log=log, plugins=plugins)
     s.engine = ChatEngine(s)
     return s
 
@@ -100,6 +104,18 @@ class ChatEngine:
                 ok, info = s.memory.add_long(fact)
                 msg = f"در حافظه ذخیره شد (شمارهٔ {info})." if ok else str(info)
                 return {"text": msg, "source": "memory-command"}
+
+        if text.startswith("/plugin "):
+            command = text[len("/plugin "):].strip()
+            try:
+                name, _, raw_args = command.partition(" ")
+                args = json.loads(raw_args) if raw_args.strip() else {}
+                if not isinstance(args, dict):
+                    raise PluginError("آرگومان افزونه باید یک شیء JSON باشد")
+                result = s.plugins.run_tool(name, args)
+                return {"text": str(result), "source": "plugin"}
+            except Exception as exc:
+                return {"text": f"اجرای افزونه ناموفق بود: {exc}", "source": "plugin-error"}
 
         # Ollama is the primary answer engine. All calls remain on localhost.
         self.refresh_ollama()
