@@ -38,7 +38,7 @@ DEFAULT_SETTINGS = {
     "min_free_ram_mb": 700,
     "project_folder": "",
     "ollama_url": "http://127.0.0.1:11434",
-    "ollama_model": "qwen3:4b",
+    "ollama_model": "qwen2.5-coder:3b",
 }
 
 
