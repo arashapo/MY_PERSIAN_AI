@@ -48,6 +48,31 @@ class TrainWorker(QThread):
             self.finished_with.emit(f"خطا: {exc}")
 
 
+class ChatWorker(QThread):
+    completed = Signal(object)
+    def __init__(self, engine, prompt):
+        super().__init__()
+        self.engine, self.prompt = engine, prompt
+    def run(self):
+        try:
+            self.completed.emit(self.engine.reply(self.prompt))
+        except Exception as exc:
+            self.completed.emit({"text": f"خطا در پاسخ‌گویی: {exc}", "source": "error"})
+
+
+class OllamaCheckWorker(QThread):
+    checked = Signal(bool, str)
+    def __init__(self, engine):
+        super().__init__()
+        self.engine = engine
+    def run(self):
+        try:
+            ok, message = self.engine.check_ollama()
+        except Exception as exc:
+            ok, message = False, f"خطا در بررسی اتصال: {exc}"
+        self.checked.emit(ok, message)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, system):
         super().__init__()
@@ -58,6 +83,9 @@ class MainWindow(QMainWindow):
         self.cid = self.s.convs.new_id()
         self.messages: list[dict] = []
         self.worker: TrainWorker | None = None
+        self.chat_worker = None
+        self.ollama_worker = None
+        self._ollama_connected = False
         self.project_root: Path | None = None
         self.suggestions: list[tuple] = []
 
@@ -72,6 +100,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.refresh_status)
         self.timer.start(2500)
         self.refresh_status()
+        self.check_ollama_connection()
         self.refresh_history()
         if self.s.settings.get("project_folder"):
             self.set_project(Path(self.s.settings["project_folder"]))
@@ -93,6 +122,11 @@ class MainWindow(QMainWindow):
         self.project_label.setObjectName("muted")
         toolbar.addWidget(self.project_label)
         toolbar.addSeparator()
+
+        self.btn_ollama = QPushButton("اتصال Ollama")
+        self.btn_ollama.setObjectName("ghost")
+        self.btn_ollama.clicked.connect(self.check_ollama_connection)
+        toolbar.addWidget(self.btn_ollama)
 
         choose = QPushButton("▣  انتخاب پوشه")
         choose.setObjectName("ghost")
@@ -180,7 +214,7 @@ class MainWindow(QMainWindow):
     def _build_statusbar(self):
         bar = self.statusBar()
         bar.setSizeGripEnabled(False)
-        self.status_model = QLabel("●  مدل محلی")
+        self.status_model = QLabel("●  Ollama: در حال بررسی")
         self.status_model.setStyleSheet("color:#78c99a;padding:0 9px;")
         self.status_cpu = QLabel("CPU: —")
         self.status_ram = QLabel("RAM: —")
@@ -227,17 +261,48 @@ class MainWindow(QMainWindow):
             return False
 
     def on_message(self, text: str):
+        if self.chat_worker and self.chat_worker.isRunning():
+            return
         self.chat.add_message("user", text)
         self.messages.append({"role": "user", "text": text})
-        try:
-            result = self.s.engine.reply(text)
-        except Exception as exc:
-            self.s.log.exception("reply failed")
-            result = {"text": f"خطا: {exc}"}
-        self.chat.add_message("model", result["text"])
-        self.messages.append({"role": "model", "text": result["text"]})
+        self.chat.send_btn.setEnabled(False)
+        self.chat.input.setEnabled(False)
+        self.chat.mode_label.setText("●  در حال دریافت پاسخ…")
+        self.chat_worker = ChatWorker(self.s.engine, text)
+        self.chat_worker.completed.connect(self.on_chat_completed)
+        self.chat_worker.start()
+
+    def on_chat_completed(self, result):
+        answer = str(result.get("text", "پاسخی دریافت نشد"))
+        self.chat.add_message("model", answer)
+        self.messages.append({"role": "model", "text": answer})
+        self.chat.send_btn.setEnabled(True)
+        self.chat.input.setEnabled(True)
         if self.s.convs.save(self.cid, self.messages):
             self.refresh_history()
+        self.statusBar().showMessage(
+            "پاسخ از Ollama دریافت شد." if result.get("source") == "ollama"
+            else "پاسخ از حالت پشتیبان داخلی دریافت شد.", 5000)
+
+    def check_ollama_connection(self):
+        if self.ollama_worker and self.ollama_worker.isRunning():
+            return
+        self.btn_ollama.setEnabled(False)
+        self.btn_ollama.setText("در حال بررسی…")
+        self.ollama_worker = OllamaCheckWorker(self.s.engine)
+        self.ollama_worker.checked.connect(self.on_ollama_checked)
+        self.ollama_worker.start()
+
+    def on_ollama_checked(self, connected, message):
+        self._ollama_connected = bool(connected)
+        self.btn_ollama.setEnabled(True)
+        self.btn_ollama.setText("Ollama متصل است" if connected else "اتصال Ollama")
+        self.status_model.setText("●  Ollama متصل" if connected else "●  Ollama قطع · حالت پشتیبان")
+        self.status_model.setStyleSheet(
+            "color:#78c99a;padding:0 9px;" if connected else "color:#e0a05a;padding:0 9px;")
+        self.chat.mode_label.setText(
+            "●  پاسخ‌گویی با Ollama" if connected else "●  هوش داخلی / پشتیبان")
+        self.statusBar().showMessage(message, 7000)
 
     def refresh_history(self):
         self.history.clear()
