@@ -198,6 +198,91 @@ def test_persian_python_assistant():
         assert expected in result["code"], (request, result)
     assert generate_python("امروز هوا خوب است") is None
 
+
+def test_hardening_regressions():
+    from learning.checkpoint import CheckpointManager
+    from learning.dataset import TextDataset
+    from learning.optimizer import AdamW
+    from coding.code_reader import read_file
+    from memory.conversation_store import ConversationStore
+
+    tok, lm = _small_lm()
+    original_forward = lm.net.forward
+    def eos_logits(x):
+        out = np.full((x.shape[0], x.shape[1], tok.vocab_size), -10.0, dtype=np.float32)
+        out[:, :, 3] = 10.0
+        return out
+    lm.net.forward = eos_logits
+    assert lm.generate("سلام", max_new_tokens=10, temperature=0) == ""
+    lm.net.forward = original_forward
+
+    empty = TextDataset(tok, 16).set_text("")
+    try:
+        empty.get_batch("train", 2, np.random.default_rng(0))
+        raise AssertionError("empty dataset must fail")
+    except ValueError:
+        pass
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        project = root / "project"
+        project.mkdir()
+        file = project / "hello.txt"
+        file.write_text("سلام", encoding="utf-8")
+        assert read_file(project, file) == "سلام"
+        try:
+            read_file(project, root / "outside.txt")
+            raise AssertionError("outside paths must fail")
+        except (PermissionError, FileNotFoundError):
+            pass
+
+        store = ConversationStore(root / "conversations", lambda: {"save_conversations": True})
+        try:
+            store.load("../outside")
+            raise AssertionError("conversation path traversal must fail")
+        except ValueError:
+            pass
+        cid = store.new_id()
+        assert store.save(cid, [{"role": "user", "text": "سلام"}])
+        assert store.load(cid)[0]["text"] == "سلام"
+
+        ck = CheckpointManager(root / "ckpt")
+        opt = AdamW(lm.net.parameters())
+        ck.save(lm.net, None, 7)
+        opt.t = 9
+        for m in opt.m:
+            m.fill(1)
+        meta = ck.load(lm.net, opt)
+        assert meta["step"] == 7 and opt.t == 0
+        assert all(np.all(m == 0) for m in opt.m)
+
+    opt = AdamW(lm.net.parameters())
+    lm.net.parameters()[0].grad.flat[0] = np.nan
+    try:
+        opt.step()
+        raise AssertionError("non-finite gradients must be rejected")
+    except FloatingPointError:
+        pass
+    assert opt.t == 0
+
+
+def test_stale_code_proposal_is_rejected():
+    from coding.code_editor import CodeEditor
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        f = root / "sample.py"
+        f.write_text("value = 1\\n", encoding="utf-8")
+        editor = CodeEditor(root, root / "backups")
+        proposal = editor.propose(f, "value = 2\\n")
+        f.write_text("value = 3\\n", encoding="utf-8")
+        try:
+            editor.apply(proposal, approved=True)
+            raise AssertionError("stale proposal must not overwrite newer content")
+        except RuntimeError:
+            pass
+        assert f.read_text(encoding="utf-8") == "value = 3\\n"
+
+
 def run_all() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
