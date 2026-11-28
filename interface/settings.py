@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QInputDialog, QLabel, QMessageBox,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QLineEdit)
 
 
 class SettingsDialog(QDialog):
@@ -11,12 +11,18 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("تنظیمات و حریم خصوصی")
         self.s = settings
         lay = QVBoxLayout(self)
-        self.net = QCheckBox("اجازهٔ اتصال به اینترنت (فقط نمایش وضعیت؛ پیش‌فرض: خاموش)")
+        self.net = QCheckBox("اجازهٔ جست‌وجوی اینترنتی (پیش‌فرض: خاموش)")
         self.mem = QCheckBox("اجازهٔ ذخیرهٔ حافظهٔ بلندمدت")
         self.conv = QCheckBox("ذخیرهٔ تاریخچهٔ گفتگوها روی دیسک")
         self.net.setChecked(settings.get("internet_enabled", False))
         self.mem.setChecked(settings.get("long_term_memory_enabled", False))
         self.conv.setChecked(settings.get("save_conversations", False))
+        self.ollama_url = QLineEdit(settings.get("ollama_url", "http://127.0.0.1:11434"))
+        self.ollama_model = QLineEdit(settings.get("ollama_model", "qwen3:4b"))
+        lay.addWidget(QLabel("آدرس Ollama محلی:"))
+        lay.addWidget(self.ollama_url)
+        lay.addWidget(QLabel("نام مدل محلی (مثلاً qwen3:4b):"))
+        lay.addWidget(self.ollama_model)
         for w in (self.net, self.mem, self.conv):
             lay.addWidget(w)
         note = QLabel("هیچ فایل یا داده‌ای بدون اجازهٔ شما ارسال یا حذف نمی‌شود. "
@@ -37,6 +43,8 @@ class SettingsDialog(QDialog):
         self.s["internet_enabled"] = self.net.isChecked()
         self.s["long_term_memory_enabled"] = self.mem.isChecked()
         self.s["save_conversations"] = self.conv.isChecked()
+        self.s["ollama_url"] = self.ollama_url.text().strip() or "http://127.0.0.1:11434"
+        self.s["ollama_model"] = self.ollama_model.text().strip() or "qwen3:4b"
         self.accept()
 
 
