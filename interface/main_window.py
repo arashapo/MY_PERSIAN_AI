@@ -248,7 +248,8 @@ class MainWindow(QMainWindow):
             self.lbl_net.setText("اینترنت: غیرفعال")
         else:
             self.lbl_net.setText("اینترنت: " + ("متصل" if self._online() else "قطع"))
-        self.status_model.setText("●  مدل محلی · آماده")
+        self.status_model.setText("●  Ollama متصل" if self._ollama_connected else "●  Ollama قطع · حالت پشتیبان")
+        self.status_model.setStyleSheet("color:#78c99a;padding:0 9px;" if self._ollama_connected else "color:#e0a05a;padding:0 9px;")
         if self.project_root:
             self.project_label.setText(self.project_root.name)
 
