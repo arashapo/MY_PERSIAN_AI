@@ -296,9 +296,13 @@ class MainWindow(QMainWindow):
         if result.get("source") == "ollama":
             self.statusBar().showMessage("پاسخ از Ollama دریافت شد.", 8000)
         elif fallback_reason:
-            # Do not hide the real Ollama error behind a generic fallback notice.
+            # Keep the full Ollama error visible and make it easy to copy.
             self.statusBar().showMessage(
                 f"خطای Ollama؛ پاسخ از حالت پشتیبان: {fallback_reason}", 20000
+            )
+            self.show_ollama_error(
+                "خطای Ollama",
+                f"پاسخ از حالت پشتیبان دریافت شد.\n\nجزئیات خطا:\n{fallback_reason}"
             )
         else:
             self.statusBar().showMessage("پاسخ از حالت پشتیبان داخلی دریافت شد.", 8000)
@@ -324,8 +328,20 @@ class MainWindow(QMainWindow):
         if connected:
             self.statusBar().showMessage(message, 10000)
         else:
-            # A status-bar-only error is easy to miss; show the connection failure clearly.
-            QMessageBox.warning(self, "اتصال به Ollama برقرار نشد", message)
+            self.show_ollama_error("اتصال به Ollama برقرار نشد", message)
+
+    def show_ollama_error(self, title, message):
+        """Show an Ollama error with a one-click copy action."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(title)
+        box.setText(message)
+        copy_button = box.addButton("کپی خطا", QMessageBox.ActionRole)
+        box.addButton("بستن", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() == copy_button:
+            QApplication.clipboard().setText(str(message))
+            self.statusBar().showMessage("متن خطای Ollama کپی شد.", 5000)
 
     def refresh_history(self):
         self.history.clear()
