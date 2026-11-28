@@ -18,6 +18,7 @@ from coding.code_editor import CodeEditor
 from coding.error_detector import analyze_source
 from coding.project_analyzer import analyze_project
 from interface.chat_widget import ChatWidget
+from interface.agent_dialog import PythonAgentDialog
 from interface.settings import MemoryDialog, SettingsDialog
 from interface.styles import DARK_QSS
 from learning.trainer import Trainer, learn_from_memory
@@ -86,7 +87,7 @@ class MainWindow(QMainWindow):
         tb.addWidget(self.btn_train)
         tb.addWidget(self.btn_stop)
         for text, fn in (("انتخاب پوشهٔ پروژه", self.choose_project), ("یادگیری از حافظه", self.learn_memory),
-                         ("حافظه", self.open_memory), ("خروجی گفتگو", self.export_chat),
+                         ("حافظه", self.open_memory), ("برنامه‌نویس هوشمند", self.open_agent), ("خروجی گفتگو", self.export_chat),
                          ("گفتگوی جدید", self.new_chat), ("تنظیمات", self.open_settings)):
             a = QAction(text, self)
             a.triggered.connect(fn)
@@ -254,6 +255,16 @@ class MainWindow(QMainWindow):
             self.btn_train.setEnabled(True)
         QMessageBox.information(self, "نتیجه", f"{rep['reason']}\nقبل: {rep.get('before')}\nبعد: {rep.get('after')}")
         self.refresh_status()
+
+    def open_agent(self):
+        if not self.project_root or not self.project_root.exists():
+            QMessageBox.information(self, "برنامه‌نویس هوشمند", "ابتدا پوشه پروژه را انتخاب کنید.")
+            self.choose_project()
+        if not self.project_root or not self.project_root.exists():
+            return
+        dialog = PythonAgentDialog(self.project_root, self.s.settings, config.PATHS["backups"], self)
+        dialog.exec()
+        self.set_project(self.project_root)
 
     # ---------- memory / settings ----------
     def open_memory(self):

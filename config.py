@@ -37,6 +37,8 @@ DEFAULT_SETTINGS = {
     "learning_rate": 3e-3,
     "min_free_ram_mb": 700,
     "project_folder": "",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_model": "qwen3:4b",
 }
 
 

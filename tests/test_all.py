@@ -284,7 +284,9 @@ def test_stale_code_proposal_is_rejected():
 
 
 def run_all() -> int:
+    from tests import test_python_agent
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    tests += [v for k, v in sorted(vars(test_python_agent).items()) if k.startswith("test_")]
     failed = 0
     for t in tests:
         try:
