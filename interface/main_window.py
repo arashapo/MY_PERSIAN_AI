@@ -1,5 +1,4 @@
-"""Main desktop window (PySide6): chat, history, status, training control, project files,
-code suggestions, memory settings and export. Right-to-left, dark theme."""
+"""Main desktop window (PySide6): Fluent workspace shell, chat, project tools and training."""
 from __future__ import annotations
 
 import socket
@@ -37,126 +36,187 @@ class TrainWorker(QThread):
 
     def run(self):
         try:
-            tr = Trainer(self.s.lm, self.s.dataset, self.s.ckpt, self.s.opt, self.s.settings, self.s.log)
-            res = tr.run(self.steps, stop_event=self.stop_event,
-                         on_step=lambda st, loss, lr: self.progress.emit(st, loss))
-            self.finished_with.emit(res["reason"])
-        except Exception as e:  # logged, never crashes the UI
+            trainer = Trainer(self.s.lm, self.s.dataset, self.s.ckpt, self.s.opt,
+                              self.s.settings, self.s.log)
+            result = trainer.run(
+                self.steps, stop_event=self.stop_event,
+                on_step=lambda step, loss, lr: self.progress.emit(step, loss)
+            )
+            self.finished_with.emit(result["reason"])
+        except Exception as exc:
             self.s.log.exception("training failed")
-            self.finished_with.emit(f"خطا: {e}")
+            self.finished_with.emit(f"خطا: {exc}")
 
 
 class MainWindow(QMainWindow):
     def __init__(self, system):
         super().__init__()
         self.s = system
-        self.setWindowTitle("MY PERSIAN AI — Mj")
-        self.resize(1280, 780)
+        self.setWindowTitle("MY PERSIAN AI — Fluent Workspace")
+        self.resize(1440, 900)
+        self.setMinimumSize(1050, 680)
         self.cid = self.s.convs.new_id()
         self.messages: list[dict] = []
         self.worker: TrainWorker | None = None
         self.project_root: Path | None = None
-        self.suggestions: list[tuple] = []  # (rel_path, Issue)
+        self.suggestions: list[tuple] = []
 
         self.chat = ChatWidget()
         self.chat.message_sent.connect(self.on_message)
         self.setCentralWidget(self.chat)
         self._build_toolbar()
         self._build_docks()
-        self.statusBar().showMessage("آماده")
+        self._build_statusbar()
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_status)
-        self.timer.start(2000)
+        self.timer.start(2500)
         self.refresh_status()
         self.refresh_history()
         if self.s.settings.get("project_folder"):
             self.set_project(Path(self.s.settings["project_folder"]))
 
-    # ---------- construction ----------
     def _build_toolbar(self):
-        tb = QToolBar("ابزار")
-        tb.setMovable(False)
-        self.addToolBar(tb)
-        self.btn_train = QPushButton("شروع آموزش")
+        toolbar = QToolBar("Workspace")
+        toolbar.setMovable(False)
+        toolbar.setFloatable(False)
+        toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.addToolBar(Qt.TopToolBarArea, toolbar)
+
+        brand = QLabel("✳  MY PERSIAN AI")
+        brand.setObjectName("brand")
+        toolbar.addWidget(brand)
+        divider = QLabel("  /  ")
+        divider.setObjectName("muted")
+        toolbar.addWidget(divider)
+        self.project_label = QLabel("پوشه‌ای انتخاب نشده")
+        self.project_label.setObjectName("muted")
+        toolbar.addWidget(self.project_label)
+        toolbar.addSeparator()
+
+        choose = QPushButton("▣  انتخاب پوشه")
+        choose.setObjectName("ghost")
+        choose.clicked.connect(self.choose_project)
+        toolbar.addWidget(choose)
+
+        toolbar.addSeparator()
+        self.btn_train = QPushButton("▶  آموزش")
         self.btn_train.setObjectName("primary")
         self.btn_train.clicked.connect(self.start_training)
-        self.btn_stop = QPushButton("توقف آموزش")
+        self.btn_stop = QPushButton("■  توقف")
         self.btn_stop.setObjectName("danger")
         self.btn_stop.setEnabled(False)
         self.btn_stop.clicked.connect(self.stop_training)
-        tb.addWidget(self.btn_train)
-        tb.addWidget(self.btn_stop)
-        for text, fn in (("انتخاب پوشهٔ پروژه", self.choose_project), ("یادگیری از حافظه", self.learn_memory),
-                         ("حافظه", self.open_memory), ("برنامه‌نویس هوشمند", self.open_agent), ("خروجی گفتگو", self.export_chat),
-                         ("گفتگوی جدید", self.new_chat), ("تنظیمات", self.open_settings)):
-            a = QAction(text, self)
-            a.triggered.connect(fn)
-            tb.addAction(a)
+        toolbar.addWidget(self.btn_train)
+        toolbar.addWidget(self.btn_stop)
 
-    def _dock(self, title, widget, area):
-        d = QDockWidget(title, self)
-        d.setWidget(widget)
-        d.setFeatures(QDockWidget.DockWidgetMovable)
-        self.addDockWidget(area, d)
-        return d
+        for title, callback in (
+            ("برنامه‌نویس هوشمند", self.open_agent),
+            ("حافظه", self.open_memory),
+            ("تنظیمات", self.open_settings),
+        ):
+            action = QAction(title, self)
+            action.triggered.connect(callback)
+            toolbar.addAction(action)
+
+    def _dock(self, title, widget, area, width=250):
+        dock = QDockWidget(title, self)
+        dock.setObjectName("dock_" + title.replace(" ", "_"))
+        dock.setWidget(widget)
+        dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        self.addDockWidget(area, dock)
+        dock.setMinimumWidth(width - 35)
+        dock.setMaximumWidth(width + 100)
+        self.resizeDocks([dock], [width], Qt.Horizontal)
+        return dock
 
     def _build_docks(self):
-        # history
         self.history = QListWidget()
         self.history.itemDoubleClicked.connect(self.load_conversation)
-        self._dock("تاریخچهٔ گفتگوها", self.history, Qt.RightDockWidgetArea)
-        # status
-        box = QWidget()
-        lay = QVBoxLayout(box)
-        self.lbl_model, self.lbl_params, self.lbl_ram, self.lbl_net, self.lbl_train = (QLabel() for _ in range(5))
+        self._dock("گفتگوهای اخیر", self.history, Qt.RightDockWidgetArea, 245)
+
+        status_box = QWidget()
+        status_layout = QVBoxLayout(status_box)
+        status_layout.setContentsMargins(14, 14, 14, 14)
+        status_layout.setSpacing(10)
+        self.lbl_model, self.lbl_params, self.lbl_ram, self.lbl_net, self.lbl_train = (
+            QLabel() for _ in range(5)
+        )
+        self.lbl_model.setWordWrap(True)
+        self.lbl_ram.setWordWrap(True)
         self.ram_bar = QProgressBar()
         self.train_bar = QProgressBar()
         self.train_bar.setRange(0, TRAIN_STEPS)
-        for w in (self.lbl_model, self.lbl_params, self.lbl_ram, self.ram_bar, self.lbl_net,
-                  self.lbl_train, self.train_bar):
-            lay.addWidget(w)
-        lay.addStretch(1)
-        self._dock("وضعیت", box, Qt.RightDockWidgetArea)
-        # project files + suggestions
+        for label in (self.lbl_model, self.lbl_params, self.lbl_ram):
+            label.setObjectName("muted")
+        for widget in (self.lbl_model, self.lbl_params, self.lbl_ram, self.ram_bar,
+                       self.lbl_net, self.lbl_train, self.train_bar):
+            status_layout.addWidget(widget)
+        status_layout.addStretch(1)
+        self._dock("وضعیت هوش مصنوعی", status_box, Qt.RightDockWidgetArea, 245)
+
         self.fs = QFileSystemModel()
         self.tree = QTreeView()
         self.tree.setModel(self.fs)
-        for c in (1, 2, 3):
-            self.tree.hideColumn(c)
+        for column in (1, 2, 3):
+            self.tree.hideColumn(column)
         self.tree.clicked.connect(self.on_file_clicked)
-        self._dock("فایل‌های پروژه", self.tree, Qt.LeftDockWidgetArea)
-        sbox = QWidget()
-        sl = QVBoxLayout(sbox)
+        self._dock("فایل‌های پروژه", self.tree, Qt.LeftDockWidgetArea, 255)
+
+        suggestions_box = QWidget()
+        suggestions_layout = QVBoxLayout(suggestions_box)
+        suggestions_layout.setContentsMargins(10, 10, 10, 10)
         self.sug_list = QListWidget()
         self.sug_list.itemDoubleClicked.connect(self.apply_suggestion)
         self.sug_info = QTextBrowser()
-        self.sug_info.setMaximumHeight(110)
-        hint = QLabel("دوبار کلیک روی پیشنهاد قابل‌اصلاح → نمایش تفاوت و درخواست تأیید")
+        self.sug_info.setMaximumHeight(115)
+        hint = QLabel("برای مشاهده و تأیید اصلاح، روی پیشنهاد دوبار کلیک کنید.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        for w in (self.sug_list, self.sug_info, hint):
-            sl.addWidget(w)
-        self._dock("پیشنهادهای اصلاح کد", sbox, Qt.LeftDockWidgetArea)
+        for widget in (self.sug_list, self.sug_info, hint):
+            suggestions_layout.addWidget(widget)
+        self._dock("بررسی و اصلاح کد", suggestions_box, Qt.LeftDockWidgetArea, 255)
 
-    # ---------- status ----------
+    def _build_statusbar(self):
+        bar = self.statusBar()
+        bar.setSizeGripEnabled(False)
+        self.status_model = QLabel("●  مدل محلی")
+        self.status_model.setStyleSheet("color:#78c99a;padding:0 9px;")
+        self.status_cpu = QLabel("CPU: —")
+        self.status_ram = QLabel("RAM: —")
+        self.status_encoding = QLabel("UTF-8")
+        for widget in (self.status_model, self.status_cpu, self.status_ram, self.status_encoding):
+            bar.addPermanentWidget(widget)
+
     def refresh_status(self):
-        s = self.s
-        trained = s.lm.trained_steps
+        system = self.s
+        trained = system.lm.trained_steps
         self.lbl_model.setText(
-            f"مدل: {'حداقل گام آموزشی طی شده' if trained >= 100 else 'آموزش اولیه ناکافی'} ({trained} گام)"
+            f"مدل: {'آموزش پایه تکمیل شده' if trained >= 100 else 'در حال آماده‌سازی'} ({trained} گام)"
         )
-        self.lbl_params.setText(f"تعداد پارامترها: {s.lm.num_params:,}")
+        self.lbl_params.setText(f"پارامترها: {system.lm.num_params:,}")
         free, mine = config.free_ram_mb(), config.process_ram_mb()
-        self.lbl_ram.setText(f"RAM برنامه: {mine:.0f} MB | آزاد سیستم: {free:.0f} MB" if mine and free else "RAM: نامشخص")
+        self.lbl_ram.setText(
+            f"حافظه برنامه: {mine:.0f} MB\nحافظه آزاد سیستم: {free:.0f} MB"
+            if mine and free else "RAM: نامشخص"
+        )
         try:
             import psutil
-            self.ram_bar.setValue(int(psutil.virtual_memory().percent))
+            vm = psutil.virtual_memory()
+            cpu = psutil.cpu_percent(interval=None)
+            self.ram_bar.setValue(int(vm.percent))
+            self.status_cpu.setText(f"CPU: {cpu:.0f}%")
+            self.status_ram.setText(f"RAM: {vm.percent:.0f}%")
         except Exception:
-            pass
-        if not s.settings.get("internet_enabled"):
-            self.lbl_net.setText("اینترنت: غیرفعال (حالت محلی)")
+            self.status_cpu.setText("CPU: نامشخص")
+            self.status_ram.setText("RAM: نامشخص")
+        if not system.settings.get("internet_enabled"):
+            self.lbl_net.setText("اینترنت: غیرفعال")
         else:
             self.lbl_net.setText("اینترنت: " + ("متصل" if self._online() else "قطع"))
+        self.status_model.setText("●  مدل محلی · آماده")
+        if self.project_root:
+            self.project_label.setText(self.project_root.name)
 
     @staticmethod
     def _online() -> bool:
@@ -166,17 +226,16 @@ class MainWindow(QMainWindow):
         except OSError:
             return False
 
-    # ---------- chat ----------
     def on_message(self, text: str):
         self.chat.add_message("user", text)
         self.messages.append({"role": "user", "text": text})
         try:
-            r = self.s.engine.reply(text)
-        except Exception as e:
+            result = self.s.engine.reply(text)
+        except Exception as exc:
             self.s.log.exception("reply failed")
-            r = {"text": f"خطا: {e}"}
-        self.chat.add_message("model", r["text"])
-        self.messages.append({"role": "model", "text": r["text"]})
+            result = {"text": f"خطا: {exc}"}
+        self.chat.add_message("model", result["text"])
+        self.messages.append({"role": "model", "text": result["text"]})
         if self.s.convs.save(self.cid, self.messages):
             self.refresh_history()
 
@@ -189,8 +248,8 @@ class MainWindow(QMainWindow):
         cid = item.text().rsplit("[", 1)[1].rstrip("]")
         self.cid, self.messages = cid, self.s.convs.load(cid)
         self.chat.clear()
-        for m in self.messages:
-            self.chat.add_message(m["role"], m["text"])
+        for message in self.messages:
+            self.chat.add_message(message["role"], message["text"])
 
     def new_chat(self):
         self.cid, self.messages = self.s.convs.new_id(), []
@@ -200,12 +259,13 @@ class MainWindow(QMainWindow):
     def export_chat(self):
         if not self.messages:
             return
-        path, flt = QFileDialog.getSaveFileName(self, "خروجی گفتگو", "chat.txt", "Text (*.txt);;JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "خروجی گفتگو", "chat.txt", "Text (*.txt);;JSON (*.json)"
+        )
         if path:
             self.s.convs.export(self.messages, Path(path), "json" if path.endswith(".json") else "txt")
             self.statusBar().showMessage(f"ذخیره شد: {path}", 5000)
 
-    # ---------- training ----------
     def start_training(self):
         if self.worker and self.worker.isRunning():
             return
@@ -238,22 +298,29 @@ class MainWindow(QMainWindow):
             return
         samples = self.s.memory.training_samples()
         if not samples:
-            QMessageBox.information(self, "یادگیری از حافظه",
-                                    "هیچ موردی برای آموزش تأیید نشده است (از پنجرهٔ «حافظه» تأیید کنید).")
+            QMessageBox.information(
+                self, "یادگیری از حافظه",
+                "هیچ موردی برای آموزش تأیید نشده است (از پنجرهٔ حافظه تأیید کنید)."
+            )
             return
-        if QMessageBox.question(self, "یادگیری از حافظه",
-                                f"مدل با {len(samples)} نمونهٔ تأییدشده آموزش مجدد می‌بیند. "
-                                "از وزن‌های قبلی نسخهٔ پشتیبان گرفته می‌شود و در صورت افت کیفیت برگردانده می‌شوند. ادامه؟") != QMessageBox.Yes:
+        answer = QMessageBox.question(
+            self, "یادگیری از حافظه",
+            f"مدل با {len(samples)} نمونهٔ تأییدشده آموزش مجدد می‌بیند. ادامه؟"
+        )
+        if answer != QMessageBox.Yes:
             return
         self.btn_train.setEnabled(False)
         try:
-            rep = learn_from_memory(
+            report = learn_from_memory(
                 self.s.lm, self.s.dataset, samples, self.s.ckpt, self.s.settings,
                 logger=self.s.log, optimizer=self.s.opt
             )
         finally:
             self.btn_train.setEnabled(True)
-        QMessageBox.information(self, "نتیجه", f"{rep['reason']}\nقبل: {rep.get('before')}\nبعد: {rep.get('after')}")
+        QMessageBox.information(
+            self, "نتیجه",
+            f"{report['reason']}\nقبل: {report.get('before')}\nبعد: {report.get('after')}"
+        )
         self.refresh_status()
 
     def open_agent(self):
@@ -262,11 +329,12 @@ class MainWindow(QMainWindow):
             self.choose_project()
         if not self.project_root or not self.project_root.exists():
             return
-        dialog = PythonAgentDialog(self.project_root, self.s.settings, config.PATHS["backups"], self)
+        dialog = PythonAgentDialog(
+            self.project_root, self.s.settings, config.PATHS["backups"], self
+        )
         dialog.exec()
         self.set_project(self.project_root)
 
-    # ---------- memory / settings ----------
     def open_memory(self):
         MemoryDialog(self.s.memory, self).exec()
 
@@ -275,12 +343,11 @@ class MainWindow(QMainWindow):
             config.save_settings(self.s.settings)
             self.refresh_status()
 
-    # ---------- project / code ----------
     def choose_project(self):
-        d = QFileDialog.getExistingDirectory(self, "انتخاب پوشهٔ پروژه")
-        if d:
-            self.set_project(Path(d))
-            self.s.settings["project_folder"] = d
+        directory = QFileDialog.getExistingDirectory(self, "انتخاب پوشهٔ پروژه")
+        if directory:
+            self.set_project(Path(directory))
+            self.s.settings["project_folder"] = directory
             config.save_settings(self.s.settings)
 
     def set_project(self, root: Path):
@@ -288,27 +355,30 @@ class MainWindow(QMainWindow):
         self.editor = CodeEditor(root, config.PATHS["backups"])
         self.fs.setRootPath(str(root))
         self.tree.setRootIndex(self.fs.index(str(root)))
-        rep = analyze_project(root)
-        py = rep["python"]
+        report = analyze_project(root)
+        python = report["python"]
         self.sug_info.setHtml(
-            f"<div dir='rtl'>فایل پایتون: {py['files']} | خط: {py['lines']} | تابع: {py['functions']} | "
-            f"کلاس: {py['classes']} | مشکل: {py['issues']} (خطا: {py['errors']})</div>")
-        self.suggestions = [(rel, i) for rel, i in rep["problems"]]
+            f"<div dir='rtl'>فایل پایتون: {python['files']} | خط: {python['lines']} | "
+            f"تابع: {python['functions']} | کلاس: {python['classes']} | "
+            f"مشکل: {python['issues']} (خطا: {python['errors']})</div>"
+        )
+        self.suggestions = [(relative, issue) for relative, issue in report["problems"]]
         self.sug_list.clear()
-        for rel, i in self.suggestions:
-            mark = "🔧 " if i.fix else ""
-            self.sug_list.addItem(f"{mark}{rel}:{i.line} — {i.message}")
+        for relative, issue in self.suggestions:
+            marker = "🔧 " if issue.fix else ""
+            self.sug_list.addItem(f"{marker}{relative}:{issue.line} — {issue.message}")
 
     def on_file_clicked(self, index: QModelIndex):
-        p = Path(self.fs.filePath(index))
-        if p.suffix.lower() != ".py" or not self.project_root:
+        path = Path(self.fs.filePath(index))
+        if path.suffix.lower() != ".py" or not self.project_root:
             return
-        issues = analyze_source(p.read_text(encoding="utf-8", errors="replace"), str(p))
-        rel = str(p.relative_to(self.project_root))
-        self.suggestions = [(rel, i) for i in issues]
+        issues = analyze_source(path.read_text(encoding="utf-8", errors="replace"), str(path))
+        relative = str(path.relative_to(self.project_root))
+        self.suggestions = [(relative, issue) for issue in issues]
         self.sug_list.clear()
-        for _, i in self.suggestions:
-            self.sug_list.addItem(f"{'🔧 ' if i.fix else ''}{rel}:{i.line} — {i.message}")
+        for _, issue in self.suggestions:
+            marker = "🔧 " if issue.fix else ""
+            self.sug_list.addItem(f"{marker}{relative}:{issue.line} — {issue.message}")
         if not issues:
             self.sug_list.addItem("مشکلی پیدا نشد ✔")
 
@@ -316,32 +386,32 @@ class MainWindow(QMainWindow):
         row = self.sug_list.row(item)
         if row >= len(self.suggestions):
             return
-        rel, issue = self.suggestions[row]
+        relative, issue = self.suggestions[row]
         if not issue.fix:
             QMessageBox.information(self, "پیشنهاد", issue.message + "\n(اصلاح خودکار ندارد؛ دستی اصلاح کنید.)")
             return
-        prop = self.editor.propose_line_fix(Path(rel), issue.fix)
+        proposal = self.editor.propose_line_fix(Path(relative), issue.fix)
         box = QMessageBox(self)
         box.setWindowTitle("تأیید تغییر")
         box.setText("این تغییر اعمال شود؟ (قبل از تغییر نسخهٔ پشتیبان گرفته می‌شود)")
-        box.setDetailedText(prop.diff)
+        box.setDetailedText(proposal.diff)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         if box.exec() == QMessageBox.Yes:
-            bak = self.editor.apply(prop, approved=True)
-            self.statusBar().showMessage(f"اعمال شد؛ پشتیبان: {bak}", 8000)
+            backup = self.editor.apply(proposal, approved=True)
+            self.statusBar().showMessage(f"اعمال شد؛ پشتیبان: {backup}", 8000)
             self.set_project(self.project_root)
 
-    def closeEvent(self, ev):
+    def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
             self.worker.stop_event.set()
             self.worker.wait(5000)
-        super().closeEvent(ev)
+        super().closeEvent(event)
 
 
 def run_gui(system):
     app = QApplication.instance() or QApplication(sys.argv)
     app.setLayoutDirection(Qt.RightToLeft)
     app.setStyleSheet(DARK_QSS)
-    w = MainWindow(system)
-    w.show()
+    window = MainWindow(system)
+    window.show()
     sys.exit(app.exec())
